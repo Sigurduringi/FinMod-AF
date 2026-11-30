@@ -1,0 +1,7 @@
+numpy
+pandas
+matplotlib
+statsmodels
+yfinance==1.8.0
+streamlit==1.67.0
+altair
