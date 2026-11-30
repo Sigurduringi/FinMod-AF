@@ -346,6 +346,14 @@ with tab_perf:
                        mime="text/csv", on_click="ignore", width="stretch")
     d3.download_button("Table 2 (CSV)", t2.to_csv(), f"{stem}_table2.csv",
                        mime="text/csv", on_click="ignore", width="stretch")
+    
+    st.caption("Disclaimer: The information provided on this website is for general informational "
+                "purposes only and does not constitute investment or financial advice. "
+                "It is not an offer, solicitation, or recommendation to buy, "
+                "sell, or hold any security or financial instrument. Past performance is not "
+                "a guarantee of future results, and all investments carry risk, including the "
+                "potential loss of capital. Always do your own research and consult a licensed "
+                "financial, legal, or tax advisor before making financial decisions.")
 
 with tab_alloc:
     panel = res["panel"]
