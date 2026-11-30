@@ -198,7 +198,7 @@ params = dict(
 window = dict(start=start.strftime("%Y-%m-%d"), end=end.strftime("%Y-%m-%d"))
 
 if len([m for m in MONTHS if start <= m <= end]) < 36:
-    st.warning("Please choose an evaluation window of at least 36 months.")
+    st.warning("Please choose an evaluation window of at least 36 months.", icon="⚠️")
     st.stop()
 
 
@@ -229,10 +229,10 @@ st.markdown(
     "Change the settings on the left to see how the results respond."
 )
 if is_notebook_run:
-    st.success("These are the notebook's settings and sample - Numbers match the prospectus.")
+    st.success("These are the notebook's settings and sample - Numbers match the prospectus.", icon="✅")
 else:
     st.info("Settings differ from the notebook. The small figures under each number show the change "
-            "against the notebook's settings over the same window.")
+            "against the notebook's settings over the same window.", icon="ℹ️")
 
 
 def kpi(col, label, value, base_value, fmt, dfmt, help_text=None, inverse=False):
@@ -324,6 +324,7 @@ with tab_perf:
         "negative information ratio, because its raw return is lower than the benchmark's."
     )
 
+    st.subheader("Data Download")
     # Downloads: unformatted numbers (decimals, not %), at the current settings and window.
     panel = res["panel"]
     monthly = pd.DataFrame({
