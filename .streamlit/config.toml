@@ -1,0 +1,4 @@
+[global]
+# app.py sets widget values through st.session_state (reset button and shareable links) and also
+# passes value= to the range slider so it stays a range. That is intended; silence the log warning.
+disableWidgetStateDuplicationWarning = true

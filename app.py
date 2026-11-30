@@ -77,48 +77,116 @@ MONTHS = list(backtest(data, **DEFAULTS, start=NOTEBOOK_START, end=NOTEBOOK_END)
 # Sidebar: assumptions the user can change
 # ---------------------------------------------------------------------------
 
-# Widgets start at the notebook's settings. "Reset" bumps a counter in the widget keys,
-# which recreates every widget at its default value.
-if "reset_n" not in st.session_state:
-    st.session_state.reset_n = 0
+LOOKBACK_OPTIONS = [10, 21, 42, 63, 126]
+labels = [m.strftime("%Y-%m") for m in MONTHS]          # plain strings keep the widget simple
+
+# Widget values at the notebook's settings, keyed by widget key. The widgets take their values
+# from st.session_state, so resetting is just writing these back.
+WIDGET_DEFAULTS = {
+    "target_vol": int(round(DEFAULTS["target_vol"] * 100)),
+    "lookback": DEFAULTS["lookback_days"],
+    "cost_bps": int(DEFAULTS["cost_bps"]),
+    "window": (labels[0], labels[-1]),
+    "max_weight": int(round(DEFAULTS["max_weight"] * 100)),
+    "matched": "expanding",
+}
+
+
+def _int_in(lo, hi, step=1):
+    """Parser for an integer URL value in [lo, hi] on the given step; None if invalid."""
+    def parse(s):
+        v = int(s)
+        return v if lo <= v <= hi and (v - lo) % step == 0 else None
+    return parse
+
+
+# URL query parameter -> (widget key, parser). Only settings that differ from the notebook's
+# appear in the URL, so the plain address always opens the notebook run.
+URL_PARAMS = {
+    "target_vol": ("target_vol", _int_in(4, 20)),
+    "lookback": ("lookback", lambda s: int(s) if int(s) in LOOKBACK_OPTIONS else None),
+    "cost_bps": ("cost_bps", _int_in(0, 50)),
+    "max_weight": ("max_weight", _int_in(100, 200, 10)),
+    "benchmark": ("matched", lambda s: s if s in MATCHED_OPTIONS.values() else None),
+}
+
+
+def settings_from_url() -> list[str]:
+    """Load the widget values from the URL on a session's first run. Returns ignored params."""
+    qp, bad = st.query_params, []
+    for name, (key, parse) in URL_PARAMS.items():
+        if name in qp:
+            try:
+                value = parse(qp[name])
+            except ValueError:
+                value = None
+            if value is None:
+                bad.append(name)
+            else:
+                st.session_state[key] = value
+    lo, hi = qp.get("from", labels[0]), qp.get("to", labels[-1])
+    if lo in labels and hi in labels and lo <= hi:
+        st.session_state["window"] = (lo, hi)
+    elif "from" in qp or "to" in qp:
+        bad.append("from/to")
+    return bad
+
+
+def settings_to_url():
+    """Write the current non-default settings to the URL so the page can be shared."""
+    ss, out = st.session_state, {}
+    for name, (key, _) in URL_PARAMS.items():
+        if ss[key] != WIDGET_DEFAULTS[key]:
+            out[name] = str(ss[key])
+    if tuple(ss["window"]) != WIDGET_DEFAULTS["window"]:
+        out["from"], out["to"] = ss["window"]
+    if dict(st.query_params) != out:
+        st.query_params.from_dict(out)
 
 
 def reset_defaults():
-    st.session_state.reset_n += 1
+    for key, value in WIDGET_DEFAULTS.items():
+        st.session_state[key] = value
 
 
-k = st.session_state.reset_n
+if "settings_loaded" not in st.session_state:
+    reset_defaults()
+    ignored = settings_from_url()
+    st.session_state.settings_loaded = True
+    if ignored:
+        st.toast(f"Ignored invalid link settings: {', '.join(ignored)}. Using the notebook's values.")
+
 with st.sidebar:
     st.header("Strategy settings")
     target_vol = st.slider(
-        "Target volatility (% per year)", 4, 20, value=int(round(DEFAULTS["target_vol"] * 100)), step=1,
-        key=f"target_vol_{k}",
+        "Target volatility (% per year)", 4, 20, step=1, key="target_vol",
         help="Next month's equity weight = target volatility ÷ last month's realised volatility.")
     lookback = st.select_slider(
-        "Volatility lookback (trading days)", options=[10, 21, 42, 63, 126],
-        value=DEFAULTS["lookback_days"], key=f"lookback_{k}",
+        "Volatility lookback (trading days)", options=LOOKBACK_OPTIONS, key="lookback",
         help="How many past trading days are used to measure realised volatility.")
-    cost_bps = st.slider("Transaction cost (bps per unit of equity traded)", 0, 50,
-                         value=int(DEFAULTS["cost_bps"]), step=1, key=f"cost_bps_{k}")
+    cost_bps = st.slider("Transaction cost (bps per unit of equity traded)", 0, 50, step=1, key="cost_bps")
 
     st.header("Sample")
-    labels = [m.strftime("%Y-%m") for m in MONTHS]          # plain strings keep the widget simple
-    first, last = st.select_slider("Evaluation window", options=labels, value=(labels[0], labels[-1]),
-                                   key=f"window_{k}",
+    # value= only tells Streamlit this is a range slider; the actual value comes from session state.
+    first, last = st.select_slider("Evaluation window", options=labels, key="window",
+                                   value=WIDGET_DEFAULTS["window"],
                                    format_func=lambda s: pd.Timestamp(s + "-01").strftime("%b %Y"))
     start, end = MONTHS[labels.index(first)], MONTHS[labels.index(last)]
 
     with st.expander("Advanced"):
         max_weight = st.slider(
-            "Maximum equity weight (%)", 100, 200, value=int(round(DEFAULTS["max_weight"] * 100)), step=10,
-            key=f"max_weight_{k}",
+            "Maximum equity weight (%)", 100, 200, step=10, key="max_weight",
             help="100% means no leverage. Above 100% the strategy borrows at the T-bill rate.")
-        matched_label = st.radio(
-            "Exposure-matched benchmark", list(MATCHED_OPTIONS), index=0, key=f"matched_{k}",
+        matched_method = st.radio(
+            "Exposure-matched benchmark", list(MATCHED_OPTIONS.values()), key="matched",
+            format_func={v: k for k, v in MATCHED_OPTIONS.items()}.get,
             help="The real-time version uses only past strategy weights. The full-sample version "
                  "holds one constant weight known only with hindsight.")
 
     st.button("Reset to notebook settings", on_click=reset_defaults, width="stretch")
+    st.caption("The page address updates with your settings: copy it to share this exact view.")
+
+settings_to_url()
 
 params = dict(
     target_vol=target_vol / 100,
@@ -127,7 +195,6 @@ params = dict(
     min_weight=DEFAULTS["min_weight"],
     cost_bps=float(cost_bps),
 )
-matched_method = MATCHED_OPTIONS[matched_label]
 window = dict(start=start.strftime("%Y-%m-%d"), end=end.strftime("%Y-%m-%d"))
 
 if len([m for m in MONTHS if start <= m <= end]) < 36:
@@ -162,7 +229,7 @@ st.markdown(
     "Change the settings on the left to see how the results respond."
 )
 if is_notebook_run:
-    st.success("These are the notebook's settings and sample: every number matches the prospectus.")
+    st.success("These are the notebook's settings and sample - Numbers match the prospectus.")
 else:
     st.info("Settings differ from the notebook. The small figures under each number show the change "
             "against the notebook's settings over the same window.")
@@ -257,6 +324,28 @@ with tab_perf:
         "negative information ratio, because its raw return is lower than the benchmark's."
     )
 
+    # Downloads: unformatted numbers (decimals, not %), at the current settings and window.
+    panel = res["panel"]
+    monthly = pd.DataFrame({
+        f"{TICKER} return": panel["r_eq"],
+        "T-bill return": panel["rf"],
+        "Realised vol signal": panel["vol_signal"],
+        "Strategy equity weight": panel["w"],
+        "Matched equity weight": panel["w_matched"],
+        "Strategy cost": res["strategy"]["cost"],
+        **{f"{name} net return": returns[name] for name in returns.columns},
+    })
+    monthly.index.name = "Month"
+    stem = f"vol_managed_{TICKER}_{start:%Y%m}-{end:%Y%m}"
+    d1, d2, d3 = st.columns(3)
+    d1.download_button("Monthly data (CSV)", monthly.to_csv(), f"{stem}_monthly.csv",
+                       mime="text/csv", on_click="ignore", width="stretch",
+                       help="Monthly returns, T-bill rate, volatility signal, equity weights and costs.")
+    d2.download_button("Table 1 (CSV)", t1.to_csv(), f"{stem}_table1.csv",
+                       mime="text/csv", on_click="ignore", width="stretch")
+    d3.download_button("Table 2 (CSV)", t2.to_csv(), f"{stem}_table2.csv",
+                       mime="text/csv", on_click="ignore", width="stretch")
+
 with tab_alloc:
     panel = res["panel"]
     weights = pd.DataFrame({"Strategy": panel["w"], "Exposure-matched benchmark": panel["w_matched"]})
@@ -300,12 +389,19 @@ with tab_dd:
     st.altair_chart((shade + dd_chart).properties(height=380), width="stretch")
     worst = returns[BH].nsmallest(10).index.sort_values()
     st.markdown("**Ten worst months for buy & hold, and what the strategy did**")
+    # Numeric values (in percent units) so clicking a column header sorts by value, not as text.
+    pct_col = st.column_config.NumberColumn(format="%.1f%%")
     st.dataframe(pd.DataFrame({
-        "Month": worst.strftime("%b %Y"),
-        "Buy & hold": returns.loc[worst, BH].map("{:.1%}".format).values,
-        "Vol-managed": returns.loc[worst, STRAT].map("{:.1%}".format).values,
-        "Strategy equity weight": res["panel"].loc[worst, "w"].map("{:.0%}".format).values,
-    }), hide_index=True, width="stretch")
+        "Month": worst,
+        "Buy & hold": returns.loc[worst, BH].values * 100,
+        "Vol-managed": returns.loc[worst, STRAT].values * 100,
+        "Strategy equity weight": res["panel"].loc[worst, "w"].values * 100,
+    }), hide_index=True, width="stretch", column_config={
+        "Month": st.column_config.DateColumn(format="MMM YYYY"),
+        "Buy & hold": pct_col,
+        "Vol-managed": pct_col,
+        "Strategy equity weight": st.column_config.NumberColumn(format="%.0f%%"),
+    })
 
 with tab_about:
     st.markdown(f"""
