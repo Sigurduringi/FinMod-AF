@@ -2,7 +2,7 @@
 
 2270 Financial Modeling group assignment, Nova SBE. Moodle group AF.
 
-**Live app:** _[Streamlit URL]_
+**Live app:** [finmod-af.streamlit.app](https://finmod-af.streamlit.app/)
 
 ## Files
 | File | What it is |
