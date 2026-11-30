@@ -21,7 +21,10 @@ NOTEBOOK_END = "2026-10-31"
 DEFAULTS = bt.DEFAULT_PARAMS  # target vol 10%, 21-day lookback, max weight 100%, 5 bps
 
 STRAT, BH, MATCHED = (bt.PORTFOLIO_NAMES[k] for k in ("strategy", "buy_hold", "matched"))
-COLORS = {STRAT: "#1f4e79", BH: "#c0504d", MATCHED: "#7f7f7f"}
+# Mid-tone colors that stay readable on both the light and the dark Streamlit theme.
+COLORS = {STRAT: "#3b7dd8", BH: "#c0504d", MATCHED: "#7f7f7f"}
+SIGNAL_COLOR = "#8c8c8c"     # realised-volatility line
+SHADE_COLOR = "#9e9e9e"      # bear-market bands
 BEAR_MARKETS = [("2000-03-31", "2002-10-31"), ("2007-10-31", "2009-03-31"),
                 ("2020-02-29", "2020-03-31"), ("2022-01-31", "2022-10-31")]
 MATCHED_OPTIONS = {
@@ -36,9 +39,24 @@ st.set_page_config(page_title="Vol-managed equity backtest", layout="wide")
 # Data
 # ---------------------------------------------------------------------------
 
-@st.cache_data(ttl=12 * 60 * 60, show_spinner="Downloading SPY prices and T-bill rates…")
+# No TTL: the sample is fixed, and re-downloading could pick up Yahoo's revised adjusted
+# prices and move the numbers away from the prospectus. Failed downloads are not cached.
+@st.cache_data(show_spinner="Downloading SPY prices and T-bill rates…")
 def get_data() -> dict:
     return bt.load_data(TICKER, NOTEBOOK_START, NOTEBOOK_END)
+
+
+@st.cache_data(show_spinner=False)
+def backtest(_data: dict, target_vol: float, lookback_days: int, max_weight: float, min_weight: float,
+             cost_bps: float, start: str, end: str, matched_method: str = "expanding"):
+    """Backtest plus Tables 1 and 2, cached per setting so widget changes don't recompute
+    everything. `_data` is not hashed (leading underscore): it is fixed by TICKER and the dates."""
+    res = bt.run_backtest(_data, target_vol=target_vol, lookback_days=lookback_days,
+                          max_weight=max_weight, min_weight=min_weight, cost_bps=cost_bps,
+                          start=start, end=end, matched_method=matched_method)
+    t1 = bt.absolute_table(res["returns"], res["rf"])
+    t2 = bt.relative_table(res["returns"], res["rf"], STRAT, [BH, MATCHED])
+    return res, t1, t2
 
 
 try:
@@ -52,7 +70,7 @@ except Exception as exc:  # Yahoo rate limits or network problems
     st.stop()
 
 # Months available for the sample window (same evaluation months as the notebook)
-MONTHS = list(bt.run_backtest(data, **DEFAULTS, start=NOTEBOOK_START, end=NOTEBOOK_END)["returns"].index)
+MONTHS = list(backtest(data, **DEFAULTS, start=NOTEBOOK_START, end=NOTEBOOK_END)[0]["returns"].index)
 
 
 # ---------------------------------------------------------------------------
@@ -121,14 +139,9 @@ if len([m for m in MONTHS if start <= m <= end]) < 36:
 # Backtest (identical function calls to the notebook)
 # ---------------------------------------------------------------------------
 
-res = bt.run_backtest(data, **params, **window, matched_method=matched_method)
-base = bt.run_backtest(data, **DEFAULTS, **window)  # notebook settings, same window
+res, t1, t2 = backtest(data, **params, **window, matched_method=matched_method)
+base, t1_base, t2_base = backtest(data, **DEFAULTS, **window)  # notebook settings, same window
 returns, rf = res["returns"], res["rf"]
-
-t1 = bt.absolute_table(returns, rf)
-t2 = bt.relative_table(returns, rf, STRAT, [BH, MATCHED])
-t1_base = bt.absolute_table(base["returns"], base["rf"])
-t2_base = bt.relative_table(base["returns"], base["rf"], STRAT, [BH, MATCHED])
 is_default = (params == DEFAULTS and matched_method == "expanding")
 is_notebook_run = is_default and start == MONTHS[0] and end == MONTHS[-1]
 
@@ -210,7 +223,7 @@ bears = pd.DataFrame(BEAR_MARKETS, columns=["from", "to"]).apply(pd.to_datetime)
 bears = bears[(bears["to"] >= start) & (bears["from"] <= end)]
 bears["from"] = bears["from"].clip(lower=start)
 bears["to"] = bears["to"].clip(upper=end)
-shade = alt.Chart(bears).mark_rect(color="#d9d9d9", opacity=0.5).encode(x="from:T", x2="to:T")
+shade = alt.Chart(bears).mark_rect(color=SHADE_COLOR, opacity=0.2).encode(x="from:T", x2="to:T")
 
 tab_perf, tab_alloc, tab_dd, tab_about = st.tabs(
     ["Performance", "Allocation", "Drawdowns", "Method and assumptions"])
@@ -253,7 +266,7 @@ with tab_alloc:
         x=alt.X("Date:T", title=None),
         y=alt.Y("Equity weight:Q", axis=alt.Axis(format="%")),
         color=alt.Color("Series:N", scale=alt.Scale(domain=["Strategy", "Exposure-matched benchmark"],
-                                                    range=[COLORS[STRAT], "#000000"]),
+                                                    range=[COLORS[STRAT], COLORS[MATCHED]]),
                         legend=alt.Legend(orient="top", title=None, labelLimit=400)),
         strokeDash=alt.condition(alt.datum.Series == "Strategy", alt.value([1, 0]), alt.value([5, 3])),
         tooltip=[alt.Tooltip("Date:T", format="%b %Y"), "Series:N",
@@ -261,7 +274,7 @@ with tab_alloc:
     )
     vol = panel["vol_signal"].rename("Realised volatility").to_frame()
     vol.index.name = "Date"
-    v_chart = alt.Chart(vol.reset_index()).mark_line(color="#444444").encode(
+    v_chart = alt.Chart(vol.reset_index()).mark_line(color=SIGNAL_COLOR).encode(
         x=alt.X("Date:T", title=None),
         y=alt.Y("Realised volatility:Q", axis=alt.Axis(format="%"), title="Realised vol (annualised)"),
         tooltip=[alt.Tooltip("Date:T", format="%b %Y"), alt.Tooltip("Realised volatility:Q", format=".1%")],
